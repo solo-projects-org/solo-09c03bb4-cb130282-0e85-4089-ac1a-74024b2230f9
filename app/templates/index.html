@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>食品成分库 · 营养标签换算</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         max-width: 1080px; margin: 24px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 22px; } h2 { font-size: 17px; margin-bottom: 8px; }
+  section { border: 1px solid #ddd; border-radius: 8px; padding: 14px 18px; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+  th, td { border: 1px solid #ddd; padding: 5px 9px; text-align: left; }
+  th { background: #f5f5f5; }
+  .flash.ok { background: #e7f6e7; border: 1px solid #8c8; padding: 8px 12px; border-radius: 6px; }
+  .flash.error, .error-box { background: #fdecec; border: 1px solid #d88; padding: 8px 12px; border-radius: 6px; }
+  .muted { color: #777; font-size: 13px; }
+  .blank { color: #bbb; }
+  button { padding: 5px 14px; cursor: pointer; }
+  .inline { display: inline; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>食品成分库 — 营养标签 → 每百克含量表</h1>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}
+    <p class="flash {{ cat }}">{{ msg }}</p>
+  {% endfor %}
+{% endwith %}
+
+{% if error %}
+<div class="error-box">
+  <strong>整批已退回，原表继续供数。</strong> {{ error.message }}
+  {% if error.products %}
+  <ul>{% for p in error.products %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endif %}
+
+<section>
+  <h2>当前生效批次</h2>
+  {% if batch %}
+    批次 <strong>#{{ batch.id }}</strong> · 文件 {{ batch.filename }} · 生效于 {{ batch.uploaded_at }}
+    · {{ batch.product_count }} 个商品 / {{ batch.row_count }} 行
+  {% else %}
+    尚无生效批次，请上传 CSV 或载入样例。
+  {% endif %}
+</section>
+
+<section>
+  <h2>上传新一批标签（整批校验：任一商品不相容则整批退回）</h2>
+  <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+    <input type="file" name="file" accept=".csv" required>
+    <button type="submit">上传并校验</button>
+  </form>
+  <p class="muted">
+    CSV 列：商品,成分,标示份重,每份含量,每百克含量（UTF-8，克数按原始小数位读取）。<br>
+    样例：<a href="{{ url_for('sample_csv', name='valid') }}">sample_valid.csv</a>（可通过校验）、
+    <a href="{{ url_for('sample_csv', name='invalid') }}">sample_invalid.csv</a>（含不相容商品，演示整批退回）
+  </p>
+  <form class="inline" method="post" action="{{ url_for('load_sample', name='valid') }}">
+    <button type="submit">一键载入有效样例</button>
+  </form>
+  <form class="inline" method="post" action="{{ url_for('load_sample', name='invalid') }}">
+    <button type="submit">试用无效样例（看退回提示）</button>
+  </form>
+</section>
+
+{% if batch %}
+<section>
+  <h2>换算结果（每百克含量）</h2>
+  <form method="get" action="{{ url_for('index') }}">
+    保留小数位：
+    <select name="p">
+      {% for i in range(0, max_precision + 1) %}
+      <option value="{{ i }}" {% if i == precision %}selected{% endif %}>{{ i }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">刷新预览</button>
+    <a href="{{ url_for('download', precision=precision) }}"><button type="button">下载 CSV（{{ precision }} 位小数）</button></a>
+  </form>
+  <p class="muted">仅当该成分所有相容取值按所选精度四舍五入结果一致时才填入数值，否则留空（预览中显示为 “—”）。</p>
+  <table>
+    <tr><th>商品</th><th>成分</th><th>标示份重</th><th>每份含量</th><th>每百克含量（标示）</th><th>每百克含量（换算，{{ precision }} 位）</th></tr>
+    {% for r in preview %}
+    <tr>
+      <td>{{ r.product }}</td><td>{{ r.component }}</td>
+      <td class="num">{{ r.serving_weight }}</td>
+      <td class="num">{{ r.per_serving }}</td>
+      <td class="num">{{ r.per_100g }}</td>
+      <td class="num">{% if r.result == "" %}<span class="blank">—</span>{% else %}{{ r.result }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% if truncated %}<p class="muted">仅预览前 200 行，完整结果请下载 CSV。</p>{% endif %}
+</section>
+{% endif %}
+
+<section>
+  <h2>批次历史</h2>
+  {% if history %}
+  <table>
+    <tr><th>批次</th><th>文件</th><th>来源</th><th>上传时间</th><th>商品数</th><th>行数</th><th>状态</th></tr>
+    {% for b in history %}
+    <tr>
+      <td>#{{ b.id }}</td><td>{{ b.filename }}</td><td>{{ b.source }}</td>
+      <td>{{ b.uploaded_at }}</td><td class="num">{{ b.product_count }}</td>
+      <td class="num">{{ b.row_count }}</td>
+      <td>{% if b.is_active %}<strong>生效中</strong>{% else %}已替换{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">暂无批次。</p>
+  {% endif %}
+</section>
+
+</body>
+</html>
