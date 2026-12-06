@@ -33,10 +33,21 @@ from .csvio import (
     parse_label_csv,
     row_from_record,
 )
+from .screen import (
+    SCREEN_PAGE_SIZE,
+    VERDICT_LABELS,
+    VERDICT_ORDER,
+    VERDICT_PASS,
+    ScreenInputError,
+    paginate,
+    parse_limit,
+    parse_page,
+    screen_products,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_DIR = BASE_DIR / "samples"
-SAMPLE_NAMES = ("valid", "invalid")
+SAMPLE_NAMES = ("valid", "invalid", "screen")
 DEFAULT_DB = BASE_DIR / "data" / "nutrition.db"
 MAX_PRECISION = 3
 PREVIEW_LIMIT = 200
@@ -107,6 +118,27 @@ def snapshot_active_batch(db_path):
             return None, []
         rows = con.execute(
             "SELECT * FROM label_rows WHERE batch_id=? ORDER BY id", (batch["id"],)
+        ).fetchall()
+        return batch, rows
+    finally:
+        con.close()
+
+
+def load_batch(db_path, batch_id):
+    """按批次 id 读取任意批次及其全部行（含已被替换的旧批次）。
+
+    筛查结果翻页时必须继续使用当次筛查锁定的批次，因此这里不要求该批次
+    仍是生效批次；批次行不可变，重新计算结果与首次筛查一致。
+    """
+    con = connect(db_path)
+    try:
+        batch = con.execute(
+            "SELECT * FROM batches WHERE id=?", (batch_id,)
+        ).fetchone()
+        if batch is None:
+            return None, []
+        rows = con.execute(
+            "SELECT * FROM label_rows WHERE batch_id=? ORDER BY id", (batch_id,)
         ).fetchall()
         return batch, rows
     finally:
@@ -265,7 +297,13 @@ def create_app(db_path=None):
         if name not in SAMPLE_NAMES:
             abort(404)
         path = SAMPLE_DIR / f"sample_{name}.csv"
-        return ingest(path.read_bytes(), path.name, source="sample")
+        result = ingest(path.read_bytes(), path.name, source="sample")
+        # ingest 成功时返回 302 Response；失败时返回 (错误页, 400) 元组。
+        if isinstance(result, Response) and result.status_code == 302:
+            nxt = request.form.get("next") or request.args.get("next") or ""
+            if nxt.startswith("/") and not nxt.startswith("//"):
+                return redirect(nxt)
+        return result
 
     @app.get("/sample/<name>.csv")
     def sample_csv(name):
@@ -296,6 +334,173 @@ def create_app(db_path=None):
             content_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f"attachment; filename={filename}"},
         )
+
+    def screen_page_url(batch_id, na_raw, fat_raw, verdict, page):
+        """筛查结果分页/切结论链接：始终携带锁定批次与当次限值。"""
+        return url_for(
+            "screen",
+            bid=batch_id,
+            na=na_raw,
+            fat=fat_raw,
+            v=verdict,
+            page=page,
+        )
+
+    def render_screen_form(error=None, na="", fat="", status=200):
+        active_batch, _ = snapshot_active_batch(db())
+        return (
+            render_template(
+                "screen.html",
+                mode="form",
+                error=error,
+                na=na,
+                fat=fat,
+                active_batch=active_batch,
+                tabs=[],
+                items=[],
+                pager=None,
+                counts={},
+                batch=None,
+                batch_is_active=False,
+            ),
+            status,
+        )
+
+    @app.route("/screen", methods=["GET", "POST"])
+    def screen():
+        """营养限值筛查页。
+
+        批次与限值的锁定语义：
+        - 不带 ``bid`` 的提交（填写限值点"开始筛查"，或表单 GET）是一次**新筛查**，
+          在请求处理开始时取当前生效批次快照，整次结果都属于该批次；
+        - 带 ``bid`` 的请求是翻看已打开结果的翻页/切换结论，按 id 读取**当次筛查
+          锁定的批次**（即使它随后已被换报替换），限值随链接原样带回，重新计算
+          结果与首次筛查逐商品一致。
+
+        限值字段同时接受 ``na/fat`` 与 ``sodium_limit/fat_limit`` 两种命名；
+        ``/screening`` 是同一页面的备用路径（见工厂末尾的别名注册）。
+        """
+        params = request.values
+        na_raw = (params.get("na") or params.get("sodium_limit") or "").strip()
+        fat_raw = (params.get("fat") or params.get("fat_limit") or "").strip()
+        bid_raw = (params.get("bid") or "").strip()
+        verdict = params.get("v", VERDICT_PASS)
+        if verdict not in VERDICT_LABELS:
+            verdict = VERDICT_PASS
+        page_no = parse_page(params.get("page"))
+
+        # 首次打开筛查页：只展示填写表单与当前生效批次
+        if not na_raw and not fat_raw:
+            return render_screen_form()
+
+        if not na_raw or not fat_raw:
+            return render_screen_form(
+                error="请同时填写“每份钠上限”和“每百克脂肪上限”两项数值（两项都必填）。",
+                na=na_raw,
+                fat=fat_raw,
+                status=400,
+            )
+        try:
+            na_limit = parse_limit(na_raw)
+            fat_limit = parse_limit(fat_raw)
+        except ScreenInputError as e:
+            return render_screen_form(error=f"限值无效：{e}", na=na_raw, fat=fat_raw, status=400)
+
+        if bid_raw:
+            # 已打开结果的后续页：锁定当次筛查批次（含已被替换的旧批次）
+            try:
+                batch_id = int(bid_raw)
+            except ValueError:
+                return render_screen_form(
+                    error=f"筛查结果引用的批次编号无效：{bid_raw!r}",
+                    na=na_raw,
+                    fat=fat_raw,
+                    status=400,
+                )
+            batch, rows = load_batch(db(), batch_id)
+            if batch is None:
+                return render_screen_form(
+                    error=f"筛查结果引用的批次 #{bid_raw} 不存在，无法翻页。",
+                    na=na_raw,
+                    fat=fat_raw,
+                    status=404,
+                )
+            active_batch, _ = snapshot_active_batch(db())
+        else:
+            # 新筛查：用请求开始时已生效的那一批
+            batch, rows = snapshot_active_batch(db())
+            active_batch = batch
+            if batch is None:
+                return render_screen_form(
+                    error="当前没有生效批次，请先上传标签 CSV，或一键载入试筛样例后再筛查。",
+                    na=na_raw,
+                    fat=fat_raw,
+                    status=400,
+                )
+
+        label_rows = [row_from_record(r) for r in rows]
+        results, counts = screen_products(label_rows, na_limit, fat_limit)
+
+        group = [r for r in results if r.verdict == verdict]
+        page_items, page_no, total_pages, total = paginate(group, page_no, SCREEN_PAGE_SIZE)
+        items = [r.view(na_limit, fat_limit) for r in page_items]
+
+        tabs = [
+            {
+                "key": vk,
+                "label": VERDICT_LABELS[vk],
+                "count": counts[vk],
+                "url": screen_page_url(batch["id"], na_raw, fat_raw, vk, 1),
+                "active": vk == verdict,
+            }
+            for vk in VERDICT_ORDER
+        ]
+
+        window = 2
+        page_numbers = list(range(max(1, page_no - window), min(total_pages, page_no + window) + 1))
+        pager = {
+            "page": page_no,
+            "total_pages": total_pages,
+            "total": total,
+            "page_size": SCREEN_PAGE_SIZE,
+            "prev_url": screen_page_url(batch["id"], na_raw, fat_raw, verdict, page_no - 1)
+            if page_no > 1
+            else None,
+            "next_url": screen_page_url(batch["id"], na_raw, fat_raw, verdict, page_no + 1)
+            if page_no < total_pages
+            else None,
+            "pages": [
+                {
+                    "n": p,
+                    "url": screen_page_url(batch["id"], na_raw, fat_raw, verdict, p),
+                    "active": p == page_no,
+                }
+                for p in page_numbers
+            ],
+        }
+
+        return render_template(
+            "screen.html",
+            mode="result",
+            error=None,
+            na=na_raw,
+            fat=fat_raw,
+            batch=batch,
+            batch_is_active=bool(batch["is_active"]),
+            active_batch=active_batch,
+            tabs=tabs,
+            current_verdict=verdict,
+            current_label=VERDICT_LABELS[verdict],
+            counts=counts,
+            items=items,
+            pager=pager,
+        )
+
+    # 备用路径：同一筛查视图，独立端点名，避免 url_for('screen') 指向别名
+    app.add_url_rule(
+        "/screening", endpoint="screening_alias", view_func=screen,
+        methods=["GET", "POST"],
+    )
 
     return app
 

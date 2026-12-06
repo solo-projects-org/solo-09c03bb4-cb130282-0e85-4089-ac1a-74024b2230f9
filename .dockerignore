@@ -1,5 +1,6 @@
 .git
 .gitignore
+.venv/
 tests/
 README.md
 docker-compose.yml

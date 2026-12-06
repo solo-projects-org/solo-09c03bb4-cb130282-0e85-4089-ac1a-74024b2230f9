@@ -23,6 +23,9 @@
 </head>
 <body>
 <h1>食品成分库 — 营养标签 → 每百克含量表</h1>
+<p class="muted" style="font-size:14px">
+  <a href="{{ url_for('screen') }}" style="font-size:15px">→ 营养限值筛查页（每份钠 / 每百克脂肪上限，达标 / 不达标 / 待复核分页）</a>
+</p>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in messages %}
@@ -58,13 +61,18 @@
   <p class="muted">
     CSV 列：商品,成分,标示份重,每份含量,每百克含量（UTF-8，克数按原始小数位读取）。<br>
     样例：<a href="{{ url_for('sample_csv', name='valid') }}">sample_valid.csv</a>（可通过校验）、
-    <a href="{{ url_for('sample_csv', name='invalid') }}">sample_invalid.csv</a>（含不相容商品，演示整批退回）
+    <a href="{{ url_for('sample_csv', name='invalid') }}">sample_invalid.csv</a>（含不相容商品，演示整批退回）、
+    <a href="{{ url_for('sample_csv', name='screen') }}">sample_screen.csv</a>（筛查专用：三类结论 + 缺报/重复标示 + 分页）
   </p>
   <form class="inline" method="post" action="{{ url_for('load_sample', name='valid') }}">
     <button type="submit">一键载入有效样例</button>
   </form>
   <form class="inline" method="post" action="{{ url_for('load_sample', name='invalid') }}">
     <button type="submit">试用无效样例（看退回提示）</button>
+  </form>
+  <form class="inline" method="post" action="{{ url_for('load_sample', name='screen') }}">
+    <input type="hidden" name="next" value="/screen?na=100&amp;fat=8">
+    <button type="submit">载入筛查样例并直接试筛</button>
   </form>
 </section>
 

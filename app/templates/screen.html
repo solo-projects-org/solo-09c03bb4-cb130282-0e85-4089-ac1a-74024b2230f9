@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>食品成分库 · 营养限值筛查</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         max-width: 1180px; margin: 24px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 22px; } h2 { font-size: 17px; margin-bottom: 8px; }
+  section { border: 1px solid #ddd; border-radius: 8px; padding: 14px 18px; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+  th, td { border: 1px solid #ddd; padding: 6px 9px; text-align: left; vertical-align: top; }
+  th { background: #f5f5f5; }
+  .flash.ok { background: #e7f6e7; border: 1px solid #8c8; padding: 8px 12px; border-radius: 6px; }
+  .flash.error, .error-box { background: #fdecec; border: 1px solid #d88; padding: 8px 12px; border-radius: 6px; }
+  .notice { background: #fff7e6; border: 1px solid #e0b36b; padding: 8px 12px; border-radius: 6px; }
+  .muted { color: #777; font-size: 13px; }
+  .blank { color: #bbb; }
+  button { padding: 5px 14px; cursor: pointer; }
+  .inline { display: inline; }
+  td.num, .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .nav a { margin-right: 14px; }
+  form.limits { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+  form.limits label { font-size: 14px; }
+  form.limits input { padding: 6px 8px; width: 130px; font-size: 14px; }
+  .batch-bar { background: #f0f7ff; border: 1px solid #9cc3e8; border-radius: 6px;
+               padding: 9px 12px; font-size: 14px; }
+  .tabs { display: flex; gap: 8px; margin: 10px 0 0; flex-wrap: wrap; }
+  .tabs a { text-decoration: none; border: 1px solid #ccc; border-radius: 20px;
+            padding: 6px 16px; font-size: 14px; background: #fafafa; color: #333; }
+  .tabs a.active { background: #2f6fed; border-color: #2f6fed; color: #fff; font-weight: 600; }
+  .tabs a .cnt { display: inline-block; min-width: 20px; text-align: center;
+                 border-radius: 10px; background: rgba(0,0,0,.12); padding: 0 7px; font-size: 12px; }
+  .tabs a.active .cnt { background: rgba(255,255,255,.3); }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 13px;
+           font-weight: 600; white-space: nowrap; }
+  .badge.pass { background: #e7f6e7; color: #1d7a1d; border: 1px solid #8c8; }
+  .badge.fail { background: #fdecec; color: #b3261e; border: 1px solid #d88; }
+  .badge.review { background: #fff4e0; color: #9a6200; border: 1px solid #e0b36b; }
+  .tag { display: inline-block; padding: 0 7px; border-radius: 4px; font-size: 12px; margin-top: 2px; }
+  .tag.all_pass { background: #e7f6e7; color: #1d7a1d; }
+  .tag.cross { background: #fff4e0; color: #9a6200; }
+  .tag.impossible { background: #fdecec; color: #b3261e; }
+  .reasons { margin: 4px 0 0; padding-left: 18px; }
+  .reasons li { margin: 2px 0; }
+  .pager { margin-top: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+  .pager a, .pager .page-current, .pager .disabled { border: 1px solid #ccc; border-radius: 5px;
+            padding: 3px 10px; text-decoration: none; color: #2f6fed; background: #fff; }
+  .pager .page-current { background: #2f6fed; color: #fff; border-color: #2f6fed; }
+  .pager .disabled { color: #bbb; background: #f7f7f7; }
+  details.rule summary { cursor: pointer; font-size: 14px; color: #444; }
+  details.rule ul { font-size: 13px; color: #555; line-height: 1.7; }
+</style>
+</head>
+<body>
+<h1>食品成分库 — 营养限值筛查</h1>
+<p class="nav">
+  <a href="{{ url_for('index') }}">← 营养标签换算页</a>
+  <a href="{{ url_for('sample_csv', name='screen') }}">下载试筛样例 sample_screen.csv</a>
+</p>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}
+    <p class="flash {{ cat }}">{{ msg }}</p>
+  {% endfor %}
+{% endwith %}
+
+{% if error %}
+<div class="error-box"><strong>筛查未能完成。</strong> {{ error }}</div>
+{% endif %}
+
+<section>
+  <h2>筛查限值</h2>
+  <form class="limits" method="get" action="{{ url_for('screen') }}">
+    <label>每份钠上限（与 CSV「每份含量」同单位）
+      <input type="text" name="na" inputmode="decimal" required
+             value="{{ na if na != '' else '100' }}" placeholder="如 100">
+    </label>
+    <label>每百克脂肪上限（与 CSV「每百克含量」同单位）
+      <input type="text" name="fat" inputmode="decimal" required
+             value="{{ fat if fat != '' else '8' }}" placeholder="如 8">
+    </label>
+    <button type="submit">开始筛查</button>
+    <span class="muted">等于上限算达标；两项须在同一个实际份重的相容区间内核对。</span>
+  </form>
+  <p style="margin-top:10px">
+    <form class="inline" method="post" action="{{ url_for('load_sample', name='screen') }}">
+      <input type="hidden" name="next" value="/screen?na=100&amp;fat=8">
+      <button type="submit">一键载入试筛样例并按默认限值试筛</button>
+    </form>
+    <span class="muted">（25 个商品、52 行，含达标 / 不达标 / 数值待复核 / 缺报 / 重复标示，且整批相容可生效）</span>
+  </p>
+  <details class="rule">
+    <summary>判定规则（沿用标签相容规则，Fraction 精确计算）</summary>
+    <ul>
+      <li>标示值视为实际值按末位四舍五入的结果，对应闭区间；同一商品全部成分共用一个实际份重，相容份重区间由各成分约束求交得到。</li>
+      <li><strong>达标</strong>：该商品所有相容取值都同时满足「每份钠 ≤ 上限」且「每百克脂肪 ≤ 上限」（端点相等按达标处理）。</li>
+      <li><strong>不达标</strong>：两项限值在相容取值内无法同时满足——包括某项在所有相容取值下都超限，或两项各自可能达标、但所需的同一个实际份重区间不相交。</li>
+      <li><strong>待复核</strong>：其余数值不确定情形（部分相容取值达标、部分不达标，需补测）；钠或脂肪缺报、钠或脂肪重复标示的商品直接待复核并注明原因。</li>
+      <li>每次新筛查使用提交开始时已生效的批次；结果翻页、切换结论始终沿用当次筛查锁定的批次与限值（链接中带 <code>bid/na/fat</code>）。</li>
+    </ul>
+  </details>
+</section>
+
+{% if mode == 'form' %}
+<section>
+  <h2>当前生效批次</h2>
+  {% if active_batch %}
+    <div class="batch-bar">
+      批次 <strong>#{{ active_batch.id }}</strong> · 文件 {{ active_batch.filename }}
+      · 生效于 {{ active_batch.uploaded_at }}
+      · {{ active_batch.product_count }} 个商品 / {{ active_batch.row_count }} 行
+      <br><span class="muted">填写上方两项限值后点「开始筛查」，将对该批次做三分类。</span>
+    </div>
+  {% else %}
+    <p>尚无生效批次。请先到 <a href="{{ url_for('index') }}">换算页</a> 上传 CSV，或点上方「一键载入试筛样例」。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if mode == 'result' %}
+<section>
+  <h2>本次筛查所用批次</h2>
+  <div class="batch-bar">
+    批次 <strong>#{{ batch.id }}</strong> · 文件 {{ batch.filename }} · 生效于 {{ batch.uploaded_at }}
+    · {{ batch.product_count }} 个商品 / {{ batch.row_count }} 行
+    ｜ 限值：每份钠 ≤ <strong>{{ na }}</strong>，每百克脂肪 ≤ <strong>{{ fat }}</strong>（等于上限算达标）
+  </div>
+  {% if batch_is_active %}
+    <p class="muted" style="margin-bottom:0">该批次当前仍为生效批次。</p>
+  {% elif active_batch %}
+    <p class="notice" style="margin-bottom:0">
+      该批次已被后续批次 <strong>#{{ active_batch.id }}</strong> 替换；本结果的翻页与切结论仍锁定批次
+      <strong>#{{ batch.id }}</strong> 与本次限值。若要对当前生效批次重新筛查，请修改/确认上方限值后点「开始筛查」。
+    </p>
+  {% endif %}
+
+  <div class="tabs">
+    {% for t in tabs %}
+      <a href="{{ t.url }}" class="{% if t.active %}active{% endif %}">
+        {{ t.label }} <span class="cnt">{{ t.count }}</span>
+      </a>
+    {% endfor %}
+  </div>
+
+  <h2 style="margin-top:16px">{{ current_label }}商品（第 {{ pager.page }} / {{ pager.total_pages }} 页）</h2>
+  <table>
+    <tr>
+      <th style="width:150px">商品</th>
+      <th style="width:90px">结论</th>
+      <th style="width:260px">每份钠核对（上限 {{ na }}）</th>
+      <th style="width:280px">每百克脂肪核对（上限 {{ fat }}）</th>
+      <th>原因 / 说明</th>
+    </tr>
+    {% for it in items %}
+    <tr>
+      <td><strong>{{ it.product }}</strong></td>
+      <td><span class="badge {{ it.verdict }}">{{ it.verdict_label }}</span></td>
+      <td>
+        {% if it.sodium %}
+          标示每份 {{ it.sodium.label_text }}<br>
+          <span class="muted">相容每份范围 {{ it.sodium.range_text }}；
+          最大相容值 {{ it.sodium.worst_text }}，上限 {{ it.sodium.limit_text }}</span><br>
+          <span class="tag {{ it.sodium.state }}">
+            {% if it.sodium.state == 'all_pass' %}所有相容值 ≤ 上限
+            {% elif it.sodium.state == 'cross' %}相容范围跨上限
+            {% else %}所有相容值 &gt; 上限{% endif %}
+          </span>
+        {% else %}<span class="blank">— 缺报/重复，未做数值核对</span>{% endif %}
+      </td>
+      <td>
+        {% if it.fat %}
+          标示每百克 {{ it.fat.label_text }}<br>
+          <span class="muted">相容每百克区间 {{ it.fat.range_text }}（上限 {{ it.fat.limit_text }}）</span><br>
+          <span class="tag {{ it.fat.state }}">
+            {% if it.fat.state == 'all_pass' %}所有相容值 ≤ 上限
+            {% elif it.fat.state == 'cross' %}相容范围跨上限
+            {% else %}所有相容值 &gt; 上限{% endif %}
+          </span>
+        {% else %}<span class="blank">— 缺报/重复，未做数值核对</span>{% endif %}
+      </td>
+      <td>
+        <ul class="reasons">
+          {% for reason in it.reasons %}<li>{{ reason }}</li>{% endfor %}
+        </ul>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">本结论下没有商品。可切换其他结论页签，或放宽/收紧限值后重新筛查。</td></tr>
+    {% endfor %}
+  </table>
+
+  <nav class="pager" aria-label="结果分页">
+    {% if pager.prev_url %}
+      <a href="{{ pager.prev_url }}" rel="prev">← 上一页</a>
+    {% else %}
+      <span class="disabled">← 上一页</span>
+    {% endif %}
+    {% for p in pager.pages %}
+      {% if p.active %}<span class="page-current">{{ p.n }}</span>{% else %}<a href="{{ p.url }}">{{ p.n }}</a>{% endif %}
+    {% endfor %}
+    {% if pager.next_url %}
+      <a href="{{ pager.next_url }}" rel="next">下一页 →</a>
+    {% else %}
+      <span class="disabled">下一页 →</span>
+    {% endif %}
+    <span class="muted">本类共 {{ pager.total }} 个商品，每页 {{ pager.page_size }} 个；翻页沿用批次 #{{ batch.id }} 与限值 {{ na }} / {{ fat }}</span>
+  </nav>
+</section>
+{% endif %}
+
+</body>
+</html>
